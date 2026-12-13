@@ -66,21 +66,34 @@ export BINFILES	:=	$(BINFILES:.bin=.bin.h)
 export INCLUDES	=	$(foreach dir,$(INCLUDE),-I$(CURDIR)/$(dir)) \
 					-I$(CURDIR)/$(BUILD) -I$(PSL1GHT)/ppu/include -I$(PORTLIBS)/include
 
-.PHONY: $(BUILD) install clean shader
+.PHONY: $(BUILD) install clean shader plugin-lib
 
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
 	@make --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
-install: $(BUILD)
+# vshlink, plugin side (docs/VSHLINK.md): a separate library for VSH plugins,
+# which link -nostdlib against PSL1GHT's libvsh.
+PLUGIN_BUILD	:=	build_plugin
+PLUGIN_CFLAGS	:=	-O2 -Wall -mcpu=cell -ffunction-sections -fdata-sections \
+					-I$(CURDIR)/include -I$(PSL1GHT)/ppu/include
+
+plugin-lib:
+	@[ -d $(PLUGIN_BUILD) ] || mkdir -p $(PLUGIN_BUILD)
+	@for f in plugin/*.c; do echo $$f; \
+		$(CC) $(PLUGIN_CFLAGS) -c $$f -o $(PLUGIN_BUILD)/$$(basename $$f .c).o || exit 1; done
+	@$(AR) rcs libps3mapi_vshlink_plugin.a $(PLUGIN_BUILD)/*.o
+
+install: $(BUILD) plugin-lib
 	@echo Copying...
 	@cp include/ps3mapi_ps3_lib.h $(PORTLIBS)/include/ps3mapi.h
+	@cp include/ps3mapi_vshlink.h include/vshlink_proto.h include/vshlink_plugin.h $(PORTLIBS)/include/
 	@cp *.a $(PORTLIBS)/lib
 	@echo Done!
 
 clean:
 	@echo Clean...
-	@rm -rf $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).a
+	@rm -rf $(BUILD) $(PLUGIN_BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).a libps3mapi_vshlink_plugin.a
 
 else
 

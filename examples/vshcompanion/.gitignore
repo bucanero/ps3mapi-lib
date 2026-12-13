@@ -1,0 +1,7 @@
+build/
+pkgfiles/
+*.self
+*.pkg
+*.prx
+*.prx.elf
+*.sprx
