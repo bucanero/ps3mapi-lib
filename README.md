@@ -44,6 +44,14 @@ make install
 - Unload plugins by name.
 - Get plugins info by slot (name and filename).
 
+### VSHLINK (programs with their own VSH plugin)
+
+- Load a VSH plugin from a program, connect to it and send it commands
+  (`ps3mapi_vshlink.h`), and the plugin side's command loop
+  (`vshlink_plugin.h`, `libps3mapi_vshlink_plugin.a`).
+- See [docs/VSHLINK.md](docs/VSHLINK.md) and the ready-to-build example
+  [examples/vshcompanion](examples/vshcompanion).
+
 ### SYSCALL
 
 - Disable any syscall.
