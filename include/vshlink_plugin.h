@@ -70,7 +70,10 @@ struct vshlink_server {
 	vshlink_handler_t handler;
 	vshlink_notify_t  notify;   /* NULL: NOTIFY answers VSHLINK_E_UNSUPPORTED */
 	void             *user;
-	int               has_data; /* private: DATA arrived since the last command */
+	/* private */
+	uint64_t          client;   /* event source of the accepted HELLO's port */
+	int               has_data; /* DATA for the command with sequence data_seq */
+	uint32_t          data_seq;
 };
 
 /* Create the command queue (key) and set up; buffer receives DATA.

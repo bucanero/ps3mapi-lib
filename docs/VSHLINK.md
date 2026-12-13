@@ -124,7 +124,7 @@ vshlink_plugin_unload(&plugin);
 | function | does |
 |---|---|
 | `vshlink_plugin_load(path, &plugin)` | finds the plugin in a VSH slot by path, or loads it into a free slot |
-| `vshlink_plugin_unload(&plugin)` | unloads it, only if `vshlink_plugin_load` loaded it |
+| `vshlink_plugin_unload(&plugin)` | unloads it, only if `vshlink_plugin_load` loaded it; on failure the handle is kept so you can retry |
 | `vshlink_open(&conn, key, reply_key, timeout_ms)` | connects (retrying while the plugin starts) and sends HELLO |
 | `vshlink_plugin_version(&conn)` | the plugin's version from the HELLO reply |
 | `vshlink_call(&conn, op, arg, d2, d3, &reply, timeout_ms)` | sends a command and waits for its reply |
@@ -134,6 +134,8 @@ vshlink_plugin_unload(&plugin);
 | `vshlink_close(&conn)` | sends BYE and frees the queue and port |
 
 When a call returns 0, the plugin's own result is in `reply.result`.
+Otherwise `reply` is left untouched. Timeouts are measured from the call,
+however many stale replies are read and dropped while waiting.
 
 ## Plugin side (`vshlink_plugin.h`)
 
@@ -184,7 +186,15 @@ between polls.
 ## Behaviour
 
 - **One program at a time:** a new HELLO replaces the previous reply port,
-  so the last program to connect wins.
+  so the last program to connect wins. The plugin then ignores every other
+  event from the replaced program (its BYE included, so it can't cut off
+  the new one), and its calls time out. Events sent before any HELLO are
+  ignored too. The plugin tells programs apart by the event source of
+  their port.
+- **Data belongs to one command:** DATA events carry the sequence number of
+  the command that follows them. A command only sees data sent with its
+  own sequence, so data left over from a failed `vshlink_call_data` is
+  never handed to a later command.
 - **Program exits without BYE:** the next reply fails, the server drops the
   port and waits for a new HELLO.
 - **Plugin already loaded** (boot plugin list, or left over after a crash):

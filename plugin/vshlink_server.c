@@ -26,6 +26,7 @@ static void drop_connection(vshlink_server_t *s)
 	sysEventPortDisconnect(s->reply_port);
 	sysEventPortDestroy(s->reply_port);
 	s->connected = 0;
+	s->has_data = 0;
 }
 
 int vshlink_server_reply(vshlink_server_t *s, uint8_t op, uint32_t seq, const vshlink_reply_t *reply)
@@ -53,6 +54,7 @@ static void hello(vshlink_server_t *s, const sys_event_t *ev, uint32_t seq)
 		return;
 	}
 	s->connected = 1;
+	s->client = ev->source;         /* events from other ports are now ignored */
 	if (VSHLINK_ARG(ev->data_1) != VSHLINK_PROTOCOL)
 		reply.result = VSHLINK_E_VERSION;
 	vshlink_server_reply(s, VSHLINK_OP_HELLO, seq, &reply);
@@ -70,19 +72,32 @@ static void handle(vshlink_server_t *s, const sys_event_t *ev)
 	cmd.data_2 = ev->data_2;
 	cmd.data_3 = ev->data_3;
 
-	switch (cmd.op) {
-	case VSHLINK_OP_HELLO:
+	if (cmd.op == VSHLINK_OP_HELLO) {
 		hello(s, ev, cmd.seq);
 		return;
+	}
 
+	/* Only the connected program is served.  A program that another one
+	   replaced can still send (its BYE, say), but must not touch the new
+	   connection.  A port without a name has a source unique to it
+	   (process id << 32 | port id). */
+	if (!s->connected || ev->source != s->client)
+		return;
+
+	switch (cmd.op) {
 	case VSHLINK_OP_DATA:
+		/* DATA carries the sequence of the command it belongs to; a new
+		   sequence starts a new payload and drops one never completed. */
+		if (!s->has_data || s->data_seq != cmd.seq) {
+			s->has_data = 1;
+			s->data_seq = cmd.seq;
+		}
 		if (s->size && cmd.arg < s->size - 1) {
 			const uint64_t words[2] = { ev->data_2, ev->data_3 };
 			uint32_t room = s->size - 1 - cmd.arg;
 
 			memcpy(s->buffer + cmd.arg, words, room < 16 ? room : 16);
 		}
-		s->has_data = 1;
 		return;
 
 	case VSHLINK_OP_BYE:
@@ -90,10 +105,11 @@ static void handle(vshlink_server_t *s, const sys_event_t *ev)
 		return;
 	}
 
-	/* A command; with data when DATA came first (arg is then its length). */
+	/* A command; with data when DATA with its sequence came first (arg is
+	   then its length). */
 	cmd.len = 0;
 	cmd.truncated = 0;
-	if (s->has_data && s->size) {
+	if (s->has_data && s->data_seq == cmd.seq && s->size) {
 		cmd.len = cmd.arg < s->size ? cmd.arg : s->size - 1;
 		cmd.truncated = cmd.arg > s->size - 1;
 	}

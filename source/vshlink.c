@@ -21,6 +21,15 @@ static s32 sysEventPortConnectIpc(sys_event_port_t port, sys_ipc_key_t key)
 #endif
 
 #define POLL_US 100000
+#define LV2_ETIMEDOUT ((s32)0x8001000B)
+
+/* Microseconds left until deadline (sysGetSystemTime() time), 0 when past. */
+static uint32_t remaining_us(s64 deadline)
+{
+	s64 left = deadline - sysGetSystemTime();
+
+	return left > 0 ? (uint32_t)left : 0;
+}
 
 /* ------------------------------------------------------------------------- */
 /* Loading */
@@ -53,11 +62,14 @@ int vshlink_plugin_unload(vshlink_plugin_t *plugin)
 {
 	int res = 0;
 
-	if (plugin->loaded && plugin->slot > 0)
+	if (plugin->loaded && plugin->slot > 0) {
 		res = cobra_mamba_unload_prx_module(plugin->slot);
+		if (res != 0)
+			return res;             /* still loaded: keep the handle to retry */
+	}
 	plugin->slot = 0;
 	plugin->loaded = 0;
-	return res;
+	return 0;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -73,12 +85,18 @@ int vshlink_send(vshlink_t *link, uint8_t op, uint32_t arg, uint64_t data_2, uin
 /* Wait for the reply to (op, current sequence); other events are dropped. */
 static int wait_reply(vshlink_t *link, uint8_t op, vshlink_reply_t *reply, uint32_t timeout_ms)
 {
+	s64 deadline = sysGetSystemTime() + (s64)timeout_ms * 1000;
 	sys_event_t ev;
-	uint32_t waited;
+	uint32_t left;
+	s32 res;
 
-	for (waited = 0; waited < timeout_ms; waited += POLL_US / 1000) {
-		if (sysEventQueueReceive(link->replies, &ev, POLL_US) != 0)
-			continue;
+	/* A receive timeout of 0 would wait forever: stop when none is left. */
+	while ((left = remaining_us(deadline)) > 0) {
+		res = sysEventQueueReceive(link->replies, &ev, left);
+		if (res == LV2_ETIMEDOUT)
+			break;
+		if (res != 0)
+			return res;
 		if (VSHLINK_OP(ev.data_1) != op || VSHLINK_SEQ(ev.data_1) != (link->seq & 0xffffff))
 			continue;
 		reply->result = (int32_t)VSHLINK_ARG(ev.data_1);
@@ -93,7 +111,8 @@ int vshlink_open(vshlink_t *link, uint64_t key, uint64_t reply_key, uint32_t tim
 {
 	sys_event_queue_attr_t attr = { SYS_EVENT_QUEUE_FIFO, SYS_EVENT_QUEUE_PPU, "vshlink" };
 	vshlink_reply_t reply;
-	uint32_t waited;
+	s64 deadline;
+	uint32_t left;
 	s32 res;
 
 	memset(link, 0, sizeof(*link));
@@ -108,11 +127,13 @@ int vshlink_open(vshlink_t *link, uint64_t key, uint64_t reply_key, uint32_t tim
 		goto fail_queue;
 
 	/* The plugin creates its queue when its thread starts: retry. */
-	for (waited = 0;; waited += POLL_US / 1000) {
+	deadline = sysGetSystemTime() + (s64)timeout_ms * 1000;
+	for (;;) {
 		res = sysEventPortConnectIpc(link->port, key);
-		if (res == 0 || waited >= timeout_ms)
+		left = remaining_us(deadline);
+		if (res == 0 || left == 0)
 			break;
-		sysUsleep(POLL_US);
+		sysUsleep(left < POLL_US ? left : POLL_US);
 	}
 	if (res != 0) {
 		res = VSHLINK_E_CONNECT;
